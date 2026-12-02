@@ -49,6 +49,7 @@ CATEGORY_LABELS = {
     "continuing_exact": "Continuing",
     "continuing_name_only": "Continuing (ID changed)",
     "continuing_override": "Continuing (vouched by exec)",
+    "continuing_by_id": "Continuing (by ID year)",
     "fresher": "Fresher / not found",
 }
 

@@ -23,9 +23,12 @@ def _db_name_words(row: dict) -> set:
     return words
 
 
+FRESHER_ID_PREFIX = "227"  # this year's intake; every other prefix is a continuing student
+
+
 @dataclass
 class MatchResult:
-    kind: str  # "continuing_exact" | "continuing_name_only" | "fresher" | "ambiguous"
+    kind: str  # "continuing_exact" | "continuing_name_only" | "continuing_override" | "continuing_by_id" | "fresher" | "ambiguous"
     user: Optional[dict] = None
 
 
@@ -42,7 +45,11 @@ def find_match(conn, full_name: str, student_id: str) -> MatchResult:
       issue form rather than guessing which record is theirs.
     - Not found in `users` at all, but an admin has vouched for this
       student_id in dues.manual_overrides -> continuing_override.
-    - No match at all -> fresher.
+    - Still no match, but the student ID's year prefix isn't this year's
+      intake (not FRESHER_ID_PREFIX) -> continuing_by_id. Every intake
+      year except the current one is a continuing student, regardless of
+      whether they ever made it into `users`.
+    - No match at all, and the ID is this year's intake -> fresher.
     """
     sid = student_id.strip().upper()
     input_words = normalize_name(full_name)
@@ -71,5 +78,8 @@ def find_match(conn, full_name: str, student_id: str) -> MatchResult:
         override_words = normalize_name(override["full_name"])
         if override_words and override_words.issubset(input_words):
             return MatchResult("continuing_override", {"id": None, "department": None, "program": None})
+
+    if not sid.startswith(FRESHER_ID_PREFIX):
+        return MatchResult("continuing_by_id")
 
     return MatchResult("fresher")

@@ -30,7 +30,7 @@ MIGRATION_FILES = [
     "006_payment_channel.sql", "007_tshirt_collection.sql",
 ]
 
-CONTINUING_MATCH_KINDS = ("continuing_exact", "continuing_name_only", "continuing_override")
+CONTINUING_MATCH_KINDS = ("continuing_exact", "continuing_name_only", "continuing_override", "continuing_by_id")
 
 CONTINUING_AMOUNT = float(os.environ.get("DUES_AMOUNT_CONTINUING", "50"))
 FRESHER_AMOUNT = float(os.environ.get("DUES_AMOUNT_FRESHER", "100"))
