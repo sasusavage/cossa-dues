@@ -232,7 +232,7 @@ def pay(request: Request, token: str = Form(...), tshirt: str = Form("")):
 
 
 @app.get("/receipt/{reference}", response_class=HTMLResponse)
-def receipt(request: Request, reference: str):
+def receipt(request: Request, reference: str, background_tasks: BackgroundTasks):
     with db.pool.connection() as conn:
         row = conn.execute("SELECT * FROM dues.payments WHERE reference = %s", (reference,)).fetchone()
         if not row:
@@ -248,15 +248,21 @@ def receipt(request: Request, reference: str):
                 live = None
 
             if live and live["status"] == "successful":
-                conn.execute(
+                updated = conn.execute(
                     "UPDATE dues.payments SET status = 'successful', paid_at = %s, updated_at = now() "
-                    "WHERE reference = %s AND status != 'successful'",
-                    (live["paid_at"], reference),
-                )
+                    "WHERE reference = %s AND status != 'successful' RETURNING *",
+                    (live.get("paid_at"), reference),
+                ).fetchone()
+                # Whoever flips the row to successful (this page or the
+                # webhook) sends the receipt; the other one finds nothing to
+                # update, so the SMS still goes out exactly once.
+                if updated:
+                    background_tasks.add_task(fulfil_payment, updated)
                 row = conn.execute("SELECT * FROM dues.payments WHERE reference = %s", (reference,)).fetchone()
             elif live and live["status"] == "failed":
                 conn.execute(
-                    "UPDATE dues.payments SET status = 'failed', updated_at = now() WHERE reference = %s",
+                    "UPDATE dues.payments SET status = 'failed', updated_at = now() "
+                    "WHERE reference = %s AND status = 'pending'",
                     (reference,),
                 )
                 row = conn.execute("SELECT * FROM dues.payments WHERE reference = %s", (reference,)).fetchone()
