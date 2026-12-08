@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import html
 import json
 import logging
 import os
@@ -304,12 +305,12 @@ def fulfil_payment(payment: dict):
     try:
         telegram_client.send_telegram(
             "✅ <b>Dues paid</b>\n"
-            f"Name: {payment['full_name']}\n"
-            f"Student ID: {payment['student_id']}\n"
+            f"Name: {html.escape(payment['full_name'])}\n"
+            f"Student ID: {html.escape(payment['student_id'])}\n"
             f"Category: {payment['match_type']}\n"
             f"Amount: GHS {float(payment['amount']):.2f}\n"
             f"T-shirt: {'yes' if payment['tshirt'] else 'no'}\n"
-            f"Phone: {payment['phone_number']}\n"
+            f"Phone: {html.escape(payment['phone_number'])}\n"
             f"Ref: {payment['reference']}"
         )
         with db.pool.connection() as conn:
@@ -412,12 +413,12 @@ def issue_submit(
     try:
         telegram_client.send_telegram(
             "⚠️ <b>Dues issue report</b>\n"
-            f"Name: {full_name}\n"
-            f"Student ID: {student_id}\n"
-            f"Phone: {phone_number}\n"
-            f"Email: {email or '-'}\n"
-            f"Category: {category}\n"
-            f"Reason: {reason}"
+            f"Name: {html.escape(full_name)}\n"
+            f"Student ID: {html.escape(student_id)}\n"
+            f"Phone: {html.escape(phone_number)}\n"
+            f"Email: {html.escape(email or '-')}\n"
+            f"Category: {html.escape(category)}\n"
+            f"Reason: {html.escape(reason)}"
         )
     except Exception:
         log.exception("Failed to send Telegram notification for issue report from %s", student_id)
