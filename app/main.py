@@ -52,6 +52,19 @@ app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="stati
 templates = Jinja2Templates(directory=str(APP_DIR / "templates"))
 
 
+def mask_phone(phone: str | None) -> str:
+    """Anyone who knows a student's name and ID is sent to that student's
+    receipt by /pay, so the receipt shows only enough of the number for the
+    student to recognise it."""
+    digits = (phone or "").strip()
+    if len(digits) <= 6:
+        return "your phone"
+    return digits[:3] + "*" * (len(digits) - 6) + digits[-3:]
+
+
+templates.env.filters["mask_phone"] = mask_phone
+
+
 @app.on_event("startup")
 def run_migrations():
     with db.pool.connection() as conn:

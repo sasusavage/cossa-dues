@@ -77,3 +77,22 @@ def test_receipt_page_failed_check_never_overwrites_a_success(client, fakes):
     fakes.live[ref] = {"status": "failed"}
     client.get(f"/receipt/{ref}")
     assert _status(ref)["status"] == "successful"
+
+
+def test_receipt_masks_the_phone_number(client, fakes):
+    ref = _start_payment(client, fakes)
+    _webhook(client, {"event": "payment.succeeded", "data": {"reference": ref}})
+    page = client.get(f"/receipt/{ref}").text
+    assert "0241234567" not in page
+    assert "024****567" in page
+
+
+def test_someone_else_with_the_same_name_and_id_sees_no_phone(client, fakes):
+    ref = _start_payment(client, fakes)
+    _webhook(client, {"event": "payment.succeeded", "data": {"reference": ref}})
+    r = client.post("/check", data={"full_name": "Kwame Mensah", "student_id": "220CS01000001",
+                                    "phone_number": "0200000000", "email": "x@example.com"})
+    token = r.text.split('name="token" value="')[1].split('"')[0]
+    page = client.post("/pay", data={"token": token}).text  # follows the redirect to the paid receipt
+    assert "Payment confirmed" in page
+    assert "0241234567" not in page
