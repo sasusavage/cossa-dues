@@ -1,0 +1,79 @@
+import hashlib
+import hmac
+import json
+
+from app import db
+
+
+def _start_payment(client, fakes, name="Kwame Mensah", sid="220CS01000001"):
+    r = client.post("/check", data={"full_name": name, "student_id": sid,
+                                    "phone_number": "0241234567", "email": "k@example.com"})
+    assert r.status_code == 200
+    token = r.text.split('name="token" value="')[1].split('"')[0]
+    r = client.post("/pay", data={"token": token}, follow_redirects=False)
+    assert r.status_code == 303
+    return fakes.created[-1]["reference"]
+
+
+def _status(reference):
+    with db.pool.connection() as conn:
+        return conn.execute("SELECT * FROM dues.payments WHERE reference = %s", (reference,)).fetchone()
+
+
+def _webhook(client, payload, secret="test-webhook-secret"):
+    raw = json.dumps(payload).encode()
+    sig = hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+    return client.post("/webhooks/sasusync/payment", content=raw,
+                       headers={"X-Webhook-Signature": sig, "Content-Type": "application/json"})
+
+
+def test_continuing_student_is_charged_continuing_amount(client, fakes):
+    ref = _start_payment(client, fakes)
+    assert fakes.created[-1]["amount"] == 50
+    assert _status(ref)["status"] == "pending"
+
+
+def test_signed_webhook_settles_and_sends_one_receipt(client, fakes):
+    ref = _start_payment(client, fakes)
+    for _ in range(2):  # SasuSync retries; the second delivery must be a no-op
+        r = _webhook(client, {"event": "payment.succeeded", "data": {"reference": ref}})
+        assert r.json() == {"status": 1}
+    assert _status(ref)["status"] == "successful"
+    assert len(fakes.sms) == 1
+    assert len(fakes.telegram) == 1
+
+
+def test_forged_webhook_is_ignored(client, fakes):
+    ref = _start_payment(client, fakes)
+    r = _webhook(client, {"event": "payment.succeeded", "data": {"reference": ref}}, secret="wrong")
+    assert r.json() == {"status": 0}
+    assert _status(ref)["status"] == "pending"
+    assert fakes.sms == []
+
+
+def test_receipt_page_settlement_sends_receipt_once(client, fakes):
+    """The student often lands back on /receipt before the webhook does. When
+    that page is the one that finds out the payment succeeded, the SMS
+    receipt and Telegram notice must still go out, exactly once, and the
+    late webhook must not send them again."""
+    ref = _start_payment(client, fakes)
+    fakes.live[ref] = {"status": "successful", "paid_at": "2026-12-08T10:00:00"}
+
+    r = client.get(f"/receipt/{ref}")
+    assert r.status_code == 200 and "Payment confirmed" in r.text
+    assert _status(ref)["status"] == "successful"
+    assert len(fakes.sms) == 1
+    assert len(fakes.telegram) == 1
+
+    client.get(f"/receipt/{ref}")
+    _webhook(client, {"event": "payment.succeeded", "data": {"reference": ref}})
+    assert len(fakes.sms) == 1
+    assert len(fakes.telegram) == 1
+
+
+def test_receipt_page_failed_check_never_overwrites_a_success(client, fakes):
+    ref = _start_payment(client, fakes)
+    _webhook(client, {"event": "payment.succeeded", "data": {"reference": ref}})
+    fakes.live[ref] = {"status": "failed"}
+    client.get(f"/receipt/{ref}")
+    assert _status(ref)["status"] == "successful"
