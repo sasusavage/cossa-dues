@@ -290,6 +290,62 @@ def receipt(request: Request, reference: str, background_tasks: BackgroundTasks)
     return templates.TemplateResponse("pending.html", {"request": request, "payment": row})
 
 
+def mask_name(name: str | None) -> str:
+    """Anyone can type any student ID into /status, so the result shows only
+    the first name and the initial of the last, enough for the student to
+    recognise it as theirs without handing out full names by ID."""
+    words = (name or "").split()
+    if not words:
+        return "this student"
+    if len(words) == 1:
+        return words[0]
+    return f"{words[0]} {words[-1][0].upper()}."
+
+
+@app.get("/status", response_class=HTMLResponse)
+def status_form(request: Request):
+    return templates.TemplateResponse("status.html", {"request": request})
+
+
+@app.post("/status", response_class=HTMLResponse)
+def status_lookup(request: Request, student_id: str = Form(...)):
+    sid = student_id.strip().upper()
+    if not sid:
+        return templates.TemplateResponse(
+            "status.html", {"request": request, "error": "Enter your student ID."}
+        )
+
+    with db.pool.connection() as conn:
+        # Also catch a payment made under a different ID but matched to the
+        # school record that holds this one (the diploma-to-top-up case).
+        user = conn.execute("SELECT id FROM users WHERE UPPER(student_id) = %s", (sid,)).fetchone()
+        paid = conn.execute(
+            "SELECT * FROM dues.payments WHERE status = 'successful' "
+            "AND (UPPER(student_id) = %s OR (matched_user_id IS NOT NULL AND matched_user_id = %s)) "
+            "ORDER BY paid_at DESC NULLS LAST, id DESC LIMIT 1",
+            (sid, user["id"] if user else None),
+        ).fetchone()
+        pending = None
+        if not paid:
+            pending = conn.execute(
+                "SELECT 1 FROM dues.payments WHERE status = 'pending' AND UPPER(student_id) = %s "
+                "AND created_at > now() - interval '2 hours' LIMIT 1",
+                (sid,),
+            ).fetchone()
+
+    return templates.TemplateResponse(
+        "status.html",
+        {
+            "request": request,
+            "looked_up": True,
+            "student_id": sid,
+            "payment": paid,
+            "pending": bool(pending),
+            "display_name": mask_name(paid["full_name"]) if paid else None,
+        },
+    )
+
+
 @app.get("/r/{code}")
 def short_receipt_link(code: str):
     # Short, separately-random code (not the reference itself) so the SMS

@@ -96,3 +96,31 @@ def test_someone_else_with_the_same_name_and_id_sees_no_phone(client, fakes):
     page = client.post("/pay", data={"token": token}).text  # follows the redirect to the paid receipt
     assert "Payment confirmed" in page
     assert "0241234567" not in page
+
+
+def test_status_shows_paid_with_masked_name(client, fakes):
+    ref = _start_payment(client, fakes)
+    _webhook(client, {"event": "payment.succeeded", "data": {"reference": ref, "paid_at": "2026-12-08T10:00:00"}})
+    r = client.post("/status", data={"student_id": " 220cs01000001 "})
+    assert r.status_code == 200
+    assert "Your dues are paid" in r.text
+    assert "Kwame M." in r.text and "Mensah" not in r.text
+    assert "GHS 50.00" in r.text
+
+
+def test_status_shows_pending_then_not_paid(client, fakes):
+    _start_payment(client, fakes)
+    r = client.post("/status", data={"student_id": "220CS01000001"})
+    assert "Payment being confirmed" in r.text
+    r = client.post("/status", data={"student_id": "220CS09999999"})
+    assert "No payment found" in r.text
+
+
+def test_status_finds_payment_made_under_a_new_id(client, fakes):
+    """Diploma-to-top-up: paid with a new ID, matched by name to the old
+    record. Either ID shows the dues as paid."""
+    ref = _start_payment(client, fakes, sid="225CS01000099")
+    assert _status(ref)["matched_user_id"] is not None
+    _webhook(client, {"event": "payment.succeeded", "data": {"reference": ref}})
+    for sid in ("225CS01000099", "220CS01000001"):
+        assert "Your dues are paid" in client.post("/status", data={"student_id": sid}).text
