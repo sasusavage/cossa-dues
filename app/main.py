@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import html
 import json
 import logging
 import os
@@ -49,6 +50,19 @@ def generate_short_code(length: int = 7) -> str:
 app = FastAPI(title="COSSA Dues Portal")
 app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
 templates = Jinja2Templates(directory=str(APP_DIR / "templates"))
+
+
+def mask_phone(phone: str | None) -> str:
+    """Anyone who knows a student's name and ID is sent to that student's
+    receipt by /pay, so the receipt shows only enough of the number for the
+    student to recognise it."""
+    digits = (phone or "").strip()
+    if len(digits) <= 6:
+        return "your phone"
+    return digits[:3] + "*" * (len(digits) - 6) + digits[-3:]
+
+
+templates.env.filters["mask_phone"] = mask_phone
 
 
 @app.on_event("startup")
@@ -232,7 +246,7 @@ def pay(request: Request, token: str = Form(...), tshirt: str = Form("")):
 
 
 @app.get("/receipt/{reference}", response_class=HTMLResponse)
-def receipt(request: Request, reference: str):
+def receipt(request: Request, reference: str, background_tasks: BackgroundTasks):
     with db.pool.connection() as conn:
         row = conn.execute("SELECT * FROM dues.payments WHERE reference = %s", (reference,)).fetchone()
         if not row:
@@ -248,15 +262,21 @@ def receipt(request: Request, reference: str):
                 live = None
 
             if live and live["status"] == "successful":
-                conn.execute(
+                updated = conn.execute(
                     "UPDATE dues.payments SET status = 'successful', paid_at = %s, updated_at = now() "
-                    "WHERE reference = %s AND status != 'successful'",
-                    (live["paid_at"], reference),
-                )
+                    "WHERE reference = %s AND status != 'successful' RETURNING *",
+                    (live.get("paid_at"), reference),
+                ).fetchone()
+                # Whoever flips the row to successful (this page or the
+                # webhook) sends the receipt; the other one finds nothing to
+                # update, so the SMS still goes out exactly once.
+                if updated:
+                    background_tasks.add_task(fulfil_payment, updated)
                 row = conn.execute("SELECT * FROM dues.payments WHERE reference = %s", (reference,)).fetchone()
             elif live and live["status"] == "failed":
                 conn.execute(
-                    "UPDATE dues.payments SET status = 'failed', updated_at = now() WHERE reference = %s",
+                    "UPDATE dues.payments SET status = 'failed', updated_at = now() "
+                    "WHERE reference = %s AND status = 'pending'",
                     (reference,),
                 )
                 row = conn.execute("SELECT * FROM dues.payments WHERE reference = %s", (reference,)).fetchone()
@@ -268,6 +288,62 @@ def receipt(request: Request, reference: str):
     if row["status"] == "voided":
         raise HTTPException(410, "This payment record has been voided")
     return templates.TemplateResponse("pending.html", {"request": request, "payment": row})
+
+
+def mask_name(name: str | None) -> str:
+    """Anyone can type any student ID into /status, so the result shows only
+    the first name and the initial of the last, enough for the student to
+    recognise it as theirs without handing out full names by ID."""
+    words = (name or "").split()
+    if not words:
+        return "this student"
+    if len(words) == 1:
+        return words[0]
+    return f"{words[0]} {words[-1][0].upper()}."
+
+
+@app.get("/status", response_class=HTMLResponse)
+def status_form(request: Request):
+    return templates.TemplateResponse("status.html", {"request": request})
+
+
+@app.post("/status", response_class=HTMLResponse)
+def status_lookup(request: Request, student_id: str = Form(...)):
+    sid = student_id.strip().upper()
+    if not sid:
+        return templates.TemplateResponse(
+            "status.html", {"request": request, "error": "Enter your student ID."}
+        )
+
+    with db.pool.connection() as conn:
+        # Also catch a payment made under a different ID but matched to the
+        # school record that holds this one (the diploma-to-top-up case).
+        user = conn.execute("SELECT id FROM users WHERE UPPER(student_id) = %s", (sid,)).fetchone()
+        paid = conn.execute(
+            "SELECT * FROM dues.payments WHERE status = 'successful' "
+            "AND (UPPER(student_id) = %s OR (matched_user_id IS NOT NULL AND matched_user_id = %s)) "
+            "ORDER BY paid_at DESC NULLS LAST, id DESC LIMIT 1",
+            (sid, user["id"] if user else None),
+        ).fetchone()
+        pending = None
+        if not paid:
+            pending = conn.execute(
+                "SELECT 1 FROM dues.payments WHERE status = 'pending' AND UPPER(student_id) = %s "
+                "AND created_at > now() - interval '2 hours' LIMIT 1",
+                (sid,),
+            ).fetchone()
+
+    return templates.TemplateResponse(
+        "status.html",
+        {
+            "request": request,
+            "looked_up": True,
+            "student_id": sid,
+            "payment": paid,
+            "pending": bool(pending),
+            "display_name": mask_name(paid["full_name"]) if paid else None,
+        },
+    )
 
 
 @app.get("/r/{code}")
@@ -298,12 +374,12 @@ def fulfil_payment(payment: dict):
     try:
         telegram_client.send_telegram(
             "✅ <b>Dues paid</b>\n"
-            f"Name: {payment['full_name']}\n"
-            f"Student ID: {payment['student_id']}\n"
+            f"Name: {html.escape(payment['full_name'])}\n"
+            f"Student ID: {html.escape(payment['student_id'])}\n"
             f"Category: {payment['match_type']}\n"
             f"Amount: GHS {float(payment['amount']):.2f}\n"
             f"T-shirt: {'yes' if payment['tshirt'] else 'no'}\n"
-            f"Phone: {payment['phone_number']}\n"
+            f"Phone: {html.escape(payment['phone_number'])}\n"
             f"Ref: {payment['reference']}"
         )
         with db.pool.connection() as conn:
@@ -406,12 +482,12 @@ def issue_submit(
     try:
         telegram_client.send_telegram(
             "⚠️ <b>Dues issue report</b>\n"
-            f"Name: {full_name}\n"
-            f"Student ID: {student_id}\n"
-            f"Phone: {phone_number}\n"
-            f"Email: {email or '-'}\n"
-            f"Category: {category}\n"
-            f"Reason: {reason}"
+            f"Name: {html.escape(full_name)}\n"
+            f"Student ID: {html.escape(student_id)}\n"
+            f"Phone: {html.escape(phone_number)}\n"
+            f"Email: {html.escape(email or '-')}\n"
+            f"Category: {html.escape(category)}\n"
+            f"Reason: {html.escape(reason)}"
         )
     except Exception:
         log.exception("Failed to send Telegram notification for issue report from %s", student_id)

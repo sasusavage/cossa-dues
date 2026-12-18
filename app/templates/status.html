@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Check your dues — COSSA{% endblock %}
+{% block content %}
+<div class="card">
+  {% if looked_up and payment %}
+  <p class="paid-badge">PAID</p>
+  <h2>Your dues are paid</h2>
+  <p class="lede">Confirmed payment for <strong>{{ display_name }}</strong></p>
+  <table class="summary">
+    <tr><th>Student ID</th><td>{{ student_id }}</td></tr>
+    <tr><th>Amount</th><td>GHS {{ "%.2f"|format(payment.amount) }}</td></tr>
+    {% if payment.tshirt %}<tr><th>T-shirt</th><td>Included</td></tr>{% endif %}
+    <tr><th>Paid on</th><td>{{ payment.paid_at.strftime("%d %b %Y") if payment.paid_at else "—" }}</td></tr>
+  </table>
+  <p class="hint">Your full receipt was sent to you by SMS when you paid.</p>
+  <p class="alt-link"><a href="/status">Check another student ID</a></p>
+  {% elif looked_up and pending %}
+  <p class="pending-badge">CONFIRMING</p>
+  <h2>Payment being confirmed</h2>
+  <p class="lede">A payment for {{ student_id }} was started recently but hasn&rsquo;t been confirmed yet. Check again in a few minutes.</p>
+  <p class="alt-link"><a href="/status">Check again</a></p>
+  {% elif looked_up %}
+  <p class="unpaid-badge">NOT PAID</p>
+  <h2>No payment found</h2>
+  <p class="lede">We have no confirmed dues payment for {{ student_id }}.</p>
+  <form method="get" action="/"><button type="submit">Pay your dues</button></form>
+  <p class="alt-link">Paid but not showing? <a href="/issue">Report an issue</a></p>
+  {% else %}
+  <h2>Check your dues</h2>
+  <p class="lede">Enter your student ID to see whether your dues have been paid.</p>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <form method="post" action="/status">
+    <label>Student ID
+      <input type="text" name="student_id" value="{{ student_id or '' }}" required>
+    </label>
+    <button type="submit">Check</button>
+  </form>
+  <p class="alt-link">Haven&rsquo;t paid yet? <a href="/">Pay your dues</a></p>
+  {% endif %}
+</div>
+{% endblock %}

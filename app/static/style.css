@@ -172,6 +172,19 @@ button.secondary:hover{ background:rgba(28,111,201,.06); }
   font-weight:700;
   letter-spacing:.05em;
 }
+.unpaid-badge, .pending-badge{
+  display:inline-block;
+  margin:0 0 10px;
+  padding:4px 12px;
+  border-radius:999px;
+  font-size:12px;
+  font-weight:700;
+  letter-spacing:.05em;
+}
+.unpaid-badge{ background:rgba(179,38,30,.08); color:var(--danger); }
+.pending-badge{ background:rgba(240,180,41,.18); color:#7A5A00; }
+.alt-link + .alt-link{ margin-top:8px; }
+
 .hint{ font-size:13px; color:var(--text-soft); margin:0 0 20px; }
 
 .site-footer{

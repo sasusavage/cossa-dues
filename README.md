@@ -44,6 +44,18 @@ cp .env.example .env   # fill in real values
 uvicorn app.main:app --reload
 ```
 
+Tests run against a throwaway local Postgres and never call SasuSync or
+Telegram (the clients are replaced with recorders):
+
+```bash
+pip install -r requirements-dev.txt
+createdb dues_test
+TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/dues_test pytest
+```
+
+The tests drop and recreate the `dues` schema and a fake `users` table, so
+never point TEST_DATABASE_URL at a real database.
+
 `scripts/telegram_smoketest.py` sends one test message so you can confirm
 `TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID` reach the right chat before relying on
 it in production.
