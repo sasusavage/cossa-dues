@@ -8,6 +8,11 @@ on file, also relabels it so reports stop counting them under the wrong
 category. It never changes the amount on file — that's real money already
 collected/recorded; only the category tag.
 
+Also makes sure the student is in `dues.student_roster` — a student can be
+correctly tagged in `dues.payments` via this script yet still be invisible
+to population/register reports if they were never seeded into the roster
+(e.g. missing from both `users` and the last faculty register import).
+
     # Student hasn't paid yet, just isn't in the voting-system `users` table
     # as continuing (so /pay would've called them a fresher):
     python scripts/fix_student_category.py \\
@@ -49,8 +54,23 @@ def main() -> None:
     student_id = args.student_id.strip()
     full_name = args.full_name.strip()
     sid_upper = student_id.upper()
+    department = "CS" if "CS" in sid_upper else ("IT" if "IT" in sid_upper else None)
 
     with psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row, connect_timeout=30) as conn:
+        if department:
+            in_roster = conn.execute(
+                "SELECT 1 FROM dues.student_roster WHERE UPPER(student_id) = %s", (sid_upper,),
+            ).fetchone()
+            if not in_roster:
+                conn.execute(
+                    "INSERT INTO dues.student_roster (student_id, full_name, department, source) "
+                    "VALUES (%s,%s,%s,'manual_fix') ON CONFLICT (student_id) DO NOTHING",
+                    (student_id, full_name, department),
+                )
+                print(f"Added {full_name} ({student_id}) to the student roster — they were missing from it.")
+        else:
+            print(f"NOTE: couldn't tell CS from IT in {student_id} — not added to the roster; add by hand if needed.")
+
         if args.category == "continuing":
             override = conn.execute(
                 """

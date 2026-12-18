@@ -3,3 +3,9 @@ __pycache__/
 *.pyc
 .venv/
 *.db
+.semester_report_charts/
+
+# Personal tooling (e.g. skills.sh installs), not part of this project
+.agents/
+.claude/
+skills-lock.json
